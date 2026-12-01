@@ -8,17 +8,15 @@
   docker buildx inspect --bootstrap
   ```
 
-- Update script to update version and create docs when release
-  - VERSION
-  - scripts/release.json
+- Create release notes for the version already in `VERSION`
   - docs/release/<version>.md
     - Use commit history since last release
 
 ## Goal
 
 - When Buildx reports that `linux/amd64` or `linux/arm64` is missing, have `scripts/release.sh` run the two commands above and verify both platforms before building.
-- At release time, update `VERSION`, generate `docs/release/<version>.md` from commits since the previous release, and point `scripts/release.json` at those notes.
+- At release time, read `VERSION` and generate `docs/release/<version>.md` from commits since the previous release.
 
 ## Suggestions
 
-Decide how the script selects the next version: accept an explicit version or apply a default bump.
+Run binfmt setup only after a successful Buildx inspection reports a missing platform. A failed inspection may indicate a Docker connection problem.
