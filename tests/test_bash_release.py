@@ -398,6 +398,7 @@ class BashPublicationTests(unittest.TestCase):
              ("http_transport_failure", "read-only startup classification", "DNS"))
     for flag, phase, advice in cases:
       with self.subTest(fault=flag):
+        start = len(self.events())
         self.change(**{flag: True}, hostile_output=True)
         result = self.release()
         self.assertNotEqual(result.returncode, 0)
@@ -407,9 +408,33 @@ class BashPublicationTests(unittest.TestCase):
         self.assertNotIn("HOSTILE_REMOTE_OUTPUT", result.stdout + result.stderr)
         self.assertNotIn(str(self.token), result.stdout + result.stderr)
         self.assert_no_writes()
+        readiness = [e for e in self.events()[start:] if e in ("builder", "binfmt")]
+        self.assertEqual(readiness, ["builder", "binfmt", "builder"] if flag == "unsupported" else ["builder"])
         if flag == "builder_failure":
           self.assertNotIn("prepare emulation", result.stderr)
         self.change(**{flag: False})
+
+  def test_repaired_platforms_allow_build(self):
+    self.change(unsupported=True, repairable=True)
+    result = self.release()
+    self.assertEqual(result.returncode, 0, result.stderr)
+    self.assertEqual([e for e in self.events() if e in ("builder", "binfmt", "build")],
+                     ["builder", "binfmt", "builder", "build"])
+
+  def test_unreadable_platforms_and_failed_install_stop_before_build(self):
+    for advertised, expected in (("unavailable", ["builder"]), ("linux/arm64", ["builder", "binfmt"])):
+      with self.subTest(advertised=advertised):
+        self.change(advertised=advertised, install_failure=True)
+        start = len(self.events())
+        self.assertNotEqual(self.release().returncode, 0)
+        self.assertEqual(self.events()[start:], expected)
+        self.assert_no_writes()
+
+  def test_failed_inspection_after_install_stops_before_build(self):
+    self.change(unsupported=True, reinspect_failure=True)
+    self.assertNotEqual(self.release().returncode, 0)
+    self.assertEqual(self.events(), ["builder", "binfmt", "builder"])
+    self.assert_no_writes()
 
   def test_credential_failure_explains_private_token_setup(self):
     self.token.chmod(0o644)
@@ -1110,7 +1135,7 @@ class BashPublicationTests(unittest.TestCase):
 
   def test_ignored_worktree_secret_is_not_in_committed_snapshot(self):
     with (self.root / ".gitignore").open("a") as output:
-      output.write("ignored-secret\n")
+      output.write("\nignored-secret\n")
     self.commit()
     (self.root / "ignored-secret").write_text("SENTINEL_PRIVATE_TOKEN")
     result = self.release()
@@ -1815,9 +1840,13 @@ if associate_package tag; then echo continued; fi
   def test_advertised_platforms_are_tokens_not_substring_matches(self):
     with tempfile.TemporaryDirectory() as directory:
       path = Path(directory) / "builder"
-      path.write_text("Platforms: linux/amd64, linux/arm64\n")
-      self.assertEqual(self.data.dispatch(["platforms", str(path)]), 0)
-      for text in ("Platforms: linux/amd64foreign, linux/arm64\n", "random linux/amd64 linux/arm64"):
+      for platforms, expected in (("linux/amd64* (+3), linux/arm64", "ready"),
+                                  ("linux/amd64foreign, linux/arm64", "missing")):
+        path.write_text("Platforms: " + platforms + "\n")
+        with patch("builtins.print") as output:
+          self.assertEqual(self.data.dispatch(["platforms", str(path)]), 0)
+          output.assert_called_once_with(expected)
+      for text in ("Platforms:\nStatus: running", "random linux/amd64 linux/arm64", "Platforms: linux/amd64,"):
         path.write_text(text)
         with self.assertRaises(self.data.Refusal):
           self.data.dispatch(["platforms", str(path)])

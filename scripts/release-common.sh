@@ -16,7 +16,7 @@ recovery() {
     'builder readiness')
       echo 'Next: check Docker access, the selected context/host, Buildx installation, and builder availability; see docs/release-process.md#troubleshooting.' >&2 ;;
     'platform readiness')
-      echo 'Next: select native nodes or ask an administrator to prepare emulation for linux/amd64 and linux/arm64; see docs/platform-preparation.md. No privileged setup runs automatically.' >&2 ;;
+      echo 'Next: check the selected Docker host, privileged container access, and builder nodes; see docs/platform-preparation.md.' >&2 ;;
     'source verification'|'release notes validation'|'source snapshot')
       echo 'Next: check clean main, effective Git remotes, already-pushed source, committed notes, and snapshot inputs; see docs/bash-configuration.md.' >&2 ;;
     'credential preparation'|'registry login')

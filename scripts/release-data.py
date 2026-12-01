@@ -711,9 +711,18 @@ def dispatch(args):
   elif action == "metadata":
     require(document(args[0]).get("containerimage.digest") == args[1], "Build metadata differs")
   elif action == "platforms":
-    matches = re.findall(r"^\s*Platforms:\s*(.+)$", read(args[0]).decode(), re.MULTILINE)
-    advertised = {value.strip().rstrip("*") for line in matches for value in line.split(",")}
-    require(set(PLATFORMS) <= advertised, "Builder must advertise linux/amd64 and linux/arm64")
+    inspection = read(args[0]).decode()
+    require(not re.search(r"^[ \t]*Error:", inspection, re.MULTILINE), "Builder inspection reported an error")
+    lines = re.findall(r"^[ \t]*Platforms:[ \t]*(.*)$", inspection, re.MULTILINE)
+    require(lines, "Builder did not report platforms")
+    advertised = set()
+    for line in lines:
+      for token in line.split(","):
+        # Buildx can mark manual platforms (*) and summarize variants (+N).
+        match = re.fullmatch(r"([a-z0-9_.-]+/[a-z0-9_.-]+(?:/[a-z0-9_.-]+)?)\*?(?: \(\+\d+\))?", token.strip())
+        require(match, "Invalid builder platform advertisement")
+        advertised.add(match[1])
+    print("ready" if set(PLATFORMS) <= advertised else "missing")
   elif action == "locked":
     return locked(*args)
   elif action == "lock-check":

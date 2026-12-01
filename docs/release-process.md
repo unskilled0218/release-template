@@ -18,7 +18,7 @@
 
 ## Check prerequisites
 
-Install Bash, Python 3.11+, Git, curl, Docker Buildx, and standard Linux utilities; ensure filesystem locks work. No jq, Node, or pip packages are needed. The command checks tools before builder access but installs nothing.
+Install Bash, Python 3.11+, Git, curl, Docker Buildx, and standard Linux utilities; ensure filesystem locks work. No jq, Node, or pip packages are needed. The command checks these tools before builder access.
 
 Provision a [private token and separate Git authentication](bash-configuration.md#credentials-and-prerequisites). Keep HTTPS trust enabled and tokens out of arguments, history, Git, and logs.
 
@@ -32,7 +32,7 @@ Validation checks local settings/version/paths only, without credentials, Docker
 
 Confirm the Docker context/host and Buildx builder. Publication runs `docker buildx inspect --bootstrap` and requires advertised `linux/amd64` and `linux/arm64`. Bootstrap may start the builder, but does not configure host emulation.
 
-Prefer native nodes. If emulation is needed, arrange administrator-approved [platform preparation](platform-preparation.md) on the correct hosts. Advertising does not prove application build or runtime success; runtime checks are separate.
+If either platform is missing, publication runs the privileged [emulation installer](platform-preparation.md) on the selected daemon and checks the builder again. Confirm host authorization before running publication. Advertising does not prove application build or runtime success; runtime checks are separate.
 
 ## Check service readiness
 
@@ -53,7 +53,7 @@ Failed or incomplete evidence stops publication. Successful reads/login do not g
 
 The command reuses the verified plain version tag (for example, `1.2.3`) or builds both platforms from committed source with `docker buildx build --push`. Staging may exist even when the build reports failure.
 
-It verifies the immutable image, pushes the annotated tag, promotes the digest without rebuilding, creates the notes-only release, and verifies publication and package association. See [publication and recovery](bash-publication.md) for guards and limits. No image deletion, retention, rollback, reassignment, or host setup runs automatically.
+It verifies the immutable image, pushes the annotated tag, promotes the digest without rebuilding, creates the notes-only release, and verifies publication and package association. See [publication and recovery](bash-publication.md) for guards and limits. No image deletion, retention, rollback, or reassignment runs automatically.
 
 Completed matching publications are verified without rebuilding or republishing; only a missing package link may be completed. Partial/ambiguous states stop under the [retry rules](bash-publication.md#retry-states).
 
@@ -80,4 +80,4 @@ Keep the original checkout/pin for historical retries: changed script hashes can
 
 ## Recommendations
 
-Prefer native ARM64 nodes and separately approved runtime checks when both architectures matter. Application tests, host preparation, and writer exclusion remain operator responsibilities, not automatic release steps.
+Prefer native ARM64 nodes and separately approved runtime checks when both architectures matter. Application tests, host selection, and writer exclusion remain operator responsibilities.

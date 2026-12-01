@@ -57,7 +57,14 @@ original_docker_context=${DOCKER_CONTEXT-}
 original_docker_config=${DOCKER_CONFIG:-$HOME/.docker}
 run 1048576 60 docker buildx inspect --bootstrap
 stage 'platform readiness'
-data platforms "$work/command.out"
+platforms=$(data platforms "$work/command.out") || stop 'Cannot determine builder platforms'
+if [[ "$platforms" == missing ]]; then
+  progress 'installing AMD64 and ARM64 emulation on the selected Docker host'
+  run 1048576 300 docker run --privileged --rm tonistiigi/binfmt --install amd64,arm64
+  run 1048576 60 docker buildx inspect --bootstrap
+  platforms=$(data platforms "$work/command.out") || stop 'Cannot verify builder platforms after setup'
+fi
+[[ "$platforms" == ready ]] || stop 'Builder must advertise linux/amd64 and linux/arm64 after setup'
 progress 'builder advertises linux/amd64 and linux/arm64'
 stage 'source verification'
 commit=$(data source "$root") || stop 'Cannot verify release source'

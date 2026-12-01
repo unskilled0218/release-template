@@ -170,7 +170,18 @@ if tool == "docker":
     event("builder")
     if state.get("builder_failure"):
       sys.exit(1)
-    print("Platforms: " + ("linux/amd64" if state.get("unsupported") else "linux/amd64, linux/arm64"))
+    assert arguments == ["buildx", "inspect", "--bootstrap"]
+    print("Platforms: " + state.get("advertised", "linux/amd64" if state.get("unsupported") else "linux/amd64, linux/arm64"))
+  elif arguments == ["run", "--privileged", "--rm", "tonistiigi/binfmt", "--install", "amd64,arm64"]:
+    event("binfmt")
+    if state.get("install_failure"):
+      sys.exit(1)
+    if state.get("repairable"):
+      state["unsupported"] = False
+      save()
+    if state.get("reinspect_failure"):
+      state["builder_failure"] = True
+      save()
   elif arguments[:2] == ["context", "show"]:
     print(selection["context"])
   elif arguments[0] == "login":

@@ -23,6 +23,7 @@ Tests run the Bash entry, Python helper, bounded subprocesses, and owned tempora
 Coverage includes:
 
 - Fresh publication, staging reuse, completed retries that verify both the plain version and `latest` without retagging, ambiguous startup, exact annotations/notes/digests, source snapshots, and old-state refusal.
+- Buildx platform checks, conditional binfmt installation, and reinspection before building. Missing or malformed evidence and failed setup are exercised with fake Docker.
 - Real Git URL rewriting, push fan-out/duplicates, and changed destination evidence. Tag/alias conflicts and failed reads block later writes without repair, including skipped and reconciled promotions.
 - Package identity, correct/unlinked/conflicting/hidden links, linking without a version endpoint, permissions modeled by fixtures, empty 201, lost responses, and post-link verification. Completed retries can finish only a missing link.
 - Private auth, Bearer challenges, host/context/TLS/builder selection, and modeled extra/config-local/system plugin order across preflight/build/promotion. Cases include relative paths, spaces, symlinks, malformed/bounded config, and alternate discovery-field spelling refusal.

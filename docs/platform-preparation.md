@@ -6,16 +6,14 @@
 
 ## Install AMD64 and ARM64 emulation
 
-Prefer native platform nodes. Only an authorized host administrator may run this optional emulation setup on hosts that need it.
-
-First check tools, Docker context, and builder access using the [release checklist](release-process.md#check-platform-readiness). Emulation setup does not fix connectivity.
+Before publication, confirm the Docker context, daemon host, builder nodes, and permission to change the host's kernel handlers. Prefer native nodes. When inspection succeeds but either required platform is missing, `scripts/release.sh` runs:
 
 ```sh
 docker run --privileged --rm tonistiigi/binfmt --install amd64,arm64
 docker buildx inspect --bootstrap
 ```
 
-The first command changes the selected daemon host's kernel handlers and requires privileged access. Verify the host first. Neither the release tool nor the coding agent runs it automatically.
+Installation runs once per invocation, before source verification and registry login. A failed inspection or unreadable platform list stops publication without triggering installation. If installation fails or the second inspection cannot confirm both platforms, publication stops before building. Check privileged container permissions and whether the builder uses a different host. `--validate` does not contact Docker.
 
 The builder must advertise `linux/amd64` and `linux/arm64`. Prepare each builder/runtime host that needs emulation; one host's setup does not configure others. Recheck after restarts or environment changes.
 

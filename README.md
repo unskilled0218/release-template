@@ -4,7 +4,7 @@
   - [Use](#use)
   - [Development](#development)
 
-Version 0.7.0 publishes one AMD64/ARM64 container image under the plain version tag and `latest`, and links its package to a Gitea repository. See [release notes](docs/releases/0.7.0.md).
+Version 0.8.0 publishes one AMD64/ARM64 container image under the plain version tag and `latest`, and links its package to a Gitea repository. If the builder lacks a target platform, publication runs a privileged emulation installer on the selected Docker host. See [release notes](docs/releases/0.8.0.md).
 
 ## Use
 
