@@ -19,6 +19,8 @@ recovery() {
       echo 'Next: check the selected Docker host, privileged container access, and builder nodes; see docs/platform-preparation.md.' >&2 ;;
     'source verification'|'release notes validation'|'source snapshot')
       echo 'Next: check clean main, effective Git remotes, already-pushed source, committed notes, and snapshot inputs; see docs/bash-configuration.md.' >&2 ;;
+    'release source preparation'|'post-release version update')
+      echo 'Next: inspect local and remote main, generated metadata, Git identity and push permissions; see docs/release-process.md#source-commit-recovery.' >&2 ;;
     'credential preparation'|'registry login')
       echo 'Next: check private token ownership/mode, account permissions, and independent Git authentication; see docs/bash-configuration.md#credentials-and-prerequisites.' >&2 ;;
     'Docker connection selection')
@@ -122,6 +124,10 @@ associate_package() {
   data package-check "$root" "$work" || stop 'Cannot verify final package association'
 }
 success() {
+  if [[ "$schema" == 2 ]]; then
+    stage 'post-release version update'
+    data advance-version "$root" "$work" "$commit" "$version" || stop 'Publication verified but version update incomplete'
+  fi
   printf 'Publication verified: %s\nImage: %s@%s\nVersion: %s:%s\nLatest: %s:latest\nRelease: %s/%s/releases/tag/%s\n' \
     "$tag" "$image" "$prepared" "$image" "$version" "$image" "$origin" "$repository" "$tag"
 }

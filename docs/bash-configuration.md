@@ -7,9 +7,9 @@
 
 ## Files and setup
 
-Copy and review `scripts/release.sh`, `scripts/release-common.sh`, `scripts/release-data.py`, and `scripts/release.json`. Add a root `Dockerfile`, `.dockerignore`, `VERSION`, and committed Markdown release notes. Ignore `.template-operation.lock`, `.release-template/`, and `.template-transaction/`.
+Copy and review `scripts/release.sh`, `scripts/release-common.sh`, `scripts/release-data.py`, and `scripts/release.json`. Add a root `Dockerfile`, `.dockerignore`, and `VERSION`. Ignore `.template-operation.lock`, `.release-template/`, and `.template-transaction/`.
 
-Replace the sample Hello World Dockerfile, Git remote, and target settings before publishing a copied template. This repository targets `dev/release-template` and `git.l.an/dev/container-release-template-hello`. Commit the setup and push clean `main`; publication does not push source or update other projects.
+Replace the sample Hello World Dockerfile, Git remote, and target settings before publishing a copied template. This repository targets `dev/release-template` and `git.l.an/dev/container-release-template-hello`. Commit the setup and push clean `main`. Schema 2 requires a full clone, Git author/committer identity, and permission to push to `main`.
 
 `origin` must have exactly one effective push URL matching the target. Checks use `git remote get-url --push --all origin`, including rewrites and fallback URLs. Multiple entries, even duplicates, are refused. The first effective fetch URL must also match. Keep Git configuration unchanged and exclude other writers through completion; repeated checks are not atomic locks.
 
@@ -17,14 +17,14 @@ Follow the [release checklist](release-process.md) before publication.
 
 ## Settings
 
-`scripts/release.json` accepts exactly these schema 1 fields:
+`scripts/release.json` accepts these fields:
 
-- `schema`: `1`.
+- `schema`: `2` enables automatic notes and version updates. Existing schema `1` keeps manual committed notes and never pushes `main` or bumps `VERSION`. To opt in, set `schema` to `2`, commit and push before starting a fresh release.
 - `gitea`: credential-free HTTPS origin.
 - `repository`: `owner/repository`.
 - `image`: `host/owner/name`, with matching host/owner scope.
 - `username` and `token_file`: login and private token path.
-- `notes`: relative regular-file path.
+- `notes`: relative notes path. In schema 2 the script writes `docs/release/<released-version>.md` and sets the pointer before publication. No seed notes file is needed for the first release. Existing `docs/releases/` files remain historical.
 - `platforms`: `["linux/amd64", "linux/arm64"]`.
 
 Use simple lower-case repository/image names; nested image namespaces are unsupported. Unknown/duplicate fields, control characters, traversal, symlinks in active paths, and inconsistent scopes are refused. Settings are JSON, not shell code.

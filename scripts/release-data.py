@@ -116,7 +116,7 @@ def settings(root):
   root = Path(root)
   config = document(regular(root, "scripts/release.json"), ANNOTATION_LIMIT)
   fields = {"schema", "gitea", "repository", "image", "username", "token_file", "notes", "platforms"}
-  require(isinstance(config, dict) and set(config) == fields and type(config["schema"]) is int and config["schema"] == 1,
+  require(isinstance(config, dict) and set(config) == fields and type(config["schema"]) is int and config["schema"] in (1, 2),
           "Invalid Bash release configuration")
   require(all(isinstance(config[k], str) and config[k] and not re.search(r"[\x00-\x1f\x7f]", config[k])
               for k in fields - {"schema", "platforms"}), "Invalid configuration string")
@@ -130,7 +130,13 @@ def settings(root):
   require(re.fullmatch(re.escape(origin.netloc + "/" + owner + "/") + name, config["image"]), "Image scope differs")
   require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", config["username"]), "Invalid login")
   require(config["platforms"] == PLATFORMS, "Require linux/amd64 and linux/arm64 in that order")
-  regular(root, config["notes"])
+  path_text(config["notes"])
+  notes_path = root / config["notes"]
+  if config["schema"] == 1 or notes_path.exists():
+    regular(root, config["notes"])
+  else:
+    require(notes_path.resolve().is_relative_to(root.resolve()) and not any(
+            p.is_symlink() for p in (notes_path, *notes_path.parents)), "Symlink notes path refused")
   regular(root, "Dockerfile")
   regular(root, ".dockerignore")
   release_version = read(regular(root, "VERSION"), 128).decode().strip()
@@ -142,7 +148,7 @@ def settings(root):
                    "config_hash": sha(read(root / "scripts/release.json", ANNOTATION_LIMIT)), "script_hash": script_hash}
 
 
-def capture(arguments, limit=REF_LIMIT, seconds=READ_SECONDS, input_data=None, streams=None):
+def capture(arguments, limit=REF_LIMIT, seconds=READ_SECONDS, input_data=None, streams=None, index=None):
   """Drain bounded pipes concurrently; terminate the whole owned process group on failure."""
   extra = streams or {}
   pipes, readers, limits = {}, {}, {}
@@ -157,6 +163,8 @@ def capture(arguments, limit=REF_LIMIT, seconds=READ_SECONDS, input_data=None, s
   try:
     environment = {k: v for k, v in os.environ.items() if k not in
                    ("GIT_TOKEN", "GIT_USERNAME", "FORGEJO_TOKEN", "FORGEJO_USER", "GITEA_TOKEN", "GITEA_USERNAME")}
+    if index is not None:
+      environment["GIT_INDEX_FILE"] = str(index)
     process = subprocess.Popen(arguments, stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
                                env=environment, pass_fds=tuple(w for _, w in pipes.values()))
@@ -217,15 +225,15 @@ def capture(arguments, limit=REF_LIMIT, seconds=READ_SECONDS, input_data=None, s
           pass
 
 
-def command(arguments, limit=REF_LIMIT, seconds=READ_SECONDS, input_data=None):
-  status, output = capture(arguments, limit, seconds, input_data)
+def command(arguments, limit=REF_LIMIT, seconds=READ_SECONDS, input_data=None, index=None):
+  status, output = capture(arguments, limit, seconds, input_data, index=index)
   if status != 0:
     raise CommandFailed("Command failed: " + Path(arguments[0]).name)
   return output["stdout"]
 
 
-def git(root, *args, limit=REF_LIMIT, input_data=None):
-  return command(["git", "-C", str(root), *args], limit=limit, input_data=input_data)
+def git(root, *args, limit=REF_LIMIT, input_data=None, index=None):
+  return command(["git", "-C", str(root), *args], limit=limit, input_data=input_data, index=index)
 
 
 def remote_key(value):
@@ -492,7 +500,7 @@ def image(work, config, reference, commit, missing=False):
 def inventory(root, work, config):
   started = time.monotonic()
   pages = items = size = 0
-  release = None
+  release = previous = None
   for resource in ("releases", "tags"):
     fingerprints, identities = set(), set()
     for page in range(1, PAGE_LIMIT + 1):
@@ -524,6 +532,8 @@ def inventory(root, work, config):
             release = value
           if not value["draft"] and not value["prerelease"]:
             require(name.startswith("v") and version(name[1:]) <= version(config["version"]), "Newer or unrecognized publication")
+            if name != config["tag"] and (previous is None or version(name[1:]) > version(previous[1:])):
+              previous = name
     else:
       raise Refusal("Inventory has no terminal page")
   remaining = 600 - (time.monotonic() - started)
@@ -541,7 +551,83 @@ def inventory(root, work, config):
   require(items <= ITEM_LIMIT, "Inventory item limit exceeded")
   ref = "refs/tags/" + config["tag"]
   require(ref in advertised or ref + "^{}" not in advertised, "Missing direct tag advertisement")
-  return {"release": release, "object": advertised.get(ref), "commit": advertised.get(ref + "^{}")}
+  result = {"release": release, "object": advertised.get(ref), "commit": advertised.get(ref + "^{}")}
+  if config.get("schema") == 2 and previous:
+    previous_ref = "refs/tags/" + previous
+    require(previous_ref in advertised, "Previous release has no remote Git tag")
+    result.update(previous=previous, previous_commit=advertised.get(previous_ref + "^{}", advertised[previous_ref]))
+  return result
+
+
+def next_minor(current):
+  major, minor, _ = version(current)
+  result = f"{major}.{minor + 1}.0"
+  require(len(result) <= 16, "Next minor exceeds version length limit")
+  return result
+
+
+def push_metadata(root, work, parent, files, subject):
+  # Build the commit off-checkout so a rejected push leaves no staged or modified files.
+  index = Path(work) / "metadata.index"
+  git(root, "read-tree", parent, index=index)
+  for path, content in files.items():
+    oid = git(root, "hash-object", "-w", "--stdin", input_data=content).decode().strip()
+    git(root, "update-index", "--add", "--cacheinfo", "100644", oid, path, index=index)
+  tree = git(root, "write-tree", index=index).decode().strip()
+  commit = git(root, "commit-tree", tree, "-p", parent, "-m", subject).decode().strip()
+  source(root, parent)
+  try:
+    git(root, "-c", "push.followTags=false", "-c", "remote.origin.mirror=false", "push",
+        "--force-with-lease=refs/heads/main:" + parent, "origin", commit + ":refs/heads/main")
+  except CommandFailed:
+    pass  # The server may have accepted the commit before the response was lost.
+  require(git(root, "ls-remote", "origin", "refs/heads/main").decode().split() == [commit, "refs/heads/main"],
+          "Source push not confirmed; inspect origin/main before retry")
+  source(root, parent, remote=False)
+  git(root, "merge", "--ff-only", "--no-overwrite-ignore", commit)
+  return source(root, commit)
+
+
+def prepare_release(root, work, head):
+  config = settings(root)
+  state = document(Path(work) / "inventory.json")
+  require(not state["release"] and not state["object"], "Version already has publication evidence")
+  current = config["version"]
+  next_minor(current)  # Refuse an impossible bump before publishing.
+  require(git(root, "rev-parse", "--is-shallow-repository").strip() == b"false", "Full release history required")
+  previous = state.get("previous_commit")
+  if previous:
+    git(root, "merge-base", "--is-ancestor", previous, head)
+  head_subject = git(root, "log", "-1", "--format=%s", head).decode().rstrip("\n")
+  if head_subject == "Start development of " + current:
+    require(previous and git(root, "rev-list", "--parents", "-1", head).decode().split() == [head, previous]
+            and git(root, "diff", "--name-only", previous, head) == b"VERSION\n"
+            and current == next_minor(state["previous"][1:])
+            and blob(root, previous, "VERSION").decode().strip() == state["previous"][1:],
+            "Version bump does not match previous publication")
+    return "unchanged"
+  path = f"docs/release/{current}.md"
+  subject = "Prepare release v" + current
+  prepared = config["notes"] == path and head_subject == subject
+  history_tip = git(root, "rev-parse", head + "^").decode().strip() if prepared else head
+  history = previous + ".." + history_tip if previous else history_tip
+  entries = git(root, "log", "--reverse", "--topo-order", "--no-show-signature", "--no-notes",
+                "--no-decorate", "--no-color", "--encoding=UTF-8", "--format=%H %s", history,
+                limit=ANNOTATION_LIMIT).decode().splitlines()
+  require(entries, "No commits since previous release")
+  text = f"# Release v{current}\n\n" + "".join("    " + entry + "\n" for entry in entries)
+  content = text.encode()
+  require(len(content) <= ANNOTATION_LIMIT and "\x00" not in text, "Generated notes exceed release limits")
+  if prepared:
+    require(blob(root, head, path) == content, "Prepared release notes differ from history")
+    return head
+  target = Path(root) / path
+  require(not any(p.is_symlink() for p in (target, target.parent, target.parent.parent)) and not target.exists(),
+          "Generated notes path already exists or is a symlink")
+  raw = document(Path(root) / "scripts/release.json", ANNOTATION_LIMIT)
+  raw["notes"] = path
+  files = {path: content, "scripts/release.json": (json.dumps(raw, indent=2) + "\n").encode()}
+  return push_metadata(root, work, head, files, subject)
 
 
 def base_identity(root, commit, config):
@@ -661,6 +747,13 @@ def dispatch(args):
     print("" if value is None else value if isinstance(value, str) else canonical(value).decode())
   elif action == "source":
     print(source(args[0], args[1] if len(args) > 1 else None))
+  elif action == "prepare-release":
+    print(prepare_release(*args))
+  elif action == "advance-version":
+    root, work, commit, current = args
+    require(settings(root)["version"] == current, "Version changed before bump")
+    following = next_minor(current)
+    push_metadata(root, work, commit, {"VERSION": (following + "\n").encode()}, "Start development of " + following)
   elif action == "auth":
     auth(*args)
   elif action == "run":

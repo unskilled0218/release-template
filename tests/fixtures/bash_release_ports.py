@@ -114,7 +114,12 @@ if tool == "git":
   if "ls-remote" in arguments and "refs/heads/main" in arguments and state.get("wrong_main"):
     print("a" * 40 + "\trefs/heads/main")
     sys.exit(0)
-  is_push = "push" in arguments
+  source_push = "push" in arguments and any(arg.endswith(":refs/heads/main") for arg in arguments)
+  if source_push:
+    event("source-push")
+    if state.get("reject_source") or (state.get("reject_bump") and state["releases"]):
+      sys.exit(1)
+  is_push = "push" in arguments and not source_push
   if is_push:
     event("tag-push")
   tags = "ls-remote" in arguments and "--tags" in arguments
@@ -157,6 +162,8 @@ if tool == "git":
     sys.stderr.buffer.write(result.stderr)
   else:
     result = subprocess.run(["/usr/bin/git", *arguments])
+  if source_push and state.get("lose_source_response"):
+    sys.exit(1)
   if is_push and state.pop("lose_tag", False):
     save()
     sys.exit(1)

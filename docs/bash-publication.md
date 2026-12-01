@@ -12,7 +12,7 @@
 
 After [setup](bash-configuration.md), run `./scripts/release.sh` from clean, already-pushed `main`. Exclude other repository/image/package writers through completion; `.template-operation.lock` protects only this checkout.
 
-The command rejects old installation/checkpoint state, checks builder platforms, and verifies remote `main` and [Git destinations](bash-configuration.md#files-and-setup). It never pushes source. For a fresh version, it then:
+The command rejects old installation/checkpoint state, checks builder platforms, and verifies remote `main` and [Git destinations](bash-configuration.md#files-and-setup). Schema 2 pushes generated metadata as described in the [release process](release-process.md). For a fresh version, it then:
 
 1. Reads complete tag/release inventories and captures `latest` as the predecessor.
 2. Reuses verified staging under the plain version tag or builds both platforms from a private committed snapshot with `--push`.
@@ -32,7 +32,7 @@ Success prints `Publication verified` with the version, immutable image, latest 
 
 - **Tag and release absent:** a retry may reuse verified staging or build again if no recoverable staging exists. There is no durable pre-build journal or exactly-once guarantee.
 
-- **Both present and matching:** verify the complete identity/body, bound immutable digest, and that both the plain version and `latest` resolve to that digest. No build, promotion, tag push, or release POST occurs. Only a missing [package association](#package-association) may be completed. Missing bound content, a wrong/missing final alias, changed inputs, or newer publication evidence stops the retry.
+- **Both present and matching:** verify the complete identity/body, bound immutable digest, and that both the plain version and `latest` resolve to that digest. No build, promotion, tag push, or release POST occurs. A missing [package association](#package-association) may be completed. Schema 2 then finishes the version bump if still at the release commit. Missing bound content, a wrong/missing final alias, changed inputs, or newer publication evidence stops the retry.
 
 - **Only tag or release present:** stop before builds or publication writes. Without a durable journal, interruption and deletion are indistinguishable. Inspect the original inputs and exact remaining objects; manual completion needs separate review.
 

@@ -6,6 +6,7 @@
   - [Check platform readiness](#check-platform-readiness)
   - [Check service readiness](#check-service-readiness)
   - [Build and publish](#build-and-publish)
+  - [Source commit recovery](#source-commit-recovery)
   - [Progress and verification](#progress-and-verification)
   - [Troubleshooting](#troubleshooting)
   - [Recommendations](#recommendations)
@@ -13,7 +14,7 @@
 ## Prepare the project
 
 1. Follow [configuration and credentials](bash-configuration.md). Replace copied sample Dockerfile, target, remote, and account settings.
-2. Run application tests. Set root `VERSION` and matching release notes, commit all inputs, and push clean `main`. Publication does not push source.
+2. Run application tests, check `VERSION`, and push clean `main`. Use a full clone and configure a Git identity with permission to push metadata commits to `main`. For manual schema 1, commit matching notes before publication.
 3. Exclude other publication/package writers, UI actions, and in-flight requests through completion. Keep checkout/tool configuration and plugin files unchanged; the local lock cannot enforce this elsewhere.
 
 ## Check prerequisites
@@ -53,9 +54,17 @@ Failed or incomplete evidence stops publication. Successful reads/login do not g
 
 The command reuses the verified plain version tag (for example, `1.2.3`) or builds both platforms from committed source with `docker buildx build --push`. Staging may exist even when the build reports failure.
 
+With schema 2 the script first pushes `Prepare release v<version>` to `main`. It writes `docs/release/<version>.md` from commit IDs and subjects since the highest earlier published stable version and updates `scripts/release.json`. The previous tag must identify an ancestor; a first release includes all reachable history. Review commit subjects before publishing: the generated text becomes public. User-created files at the new notes path are never overwritten.
+
+The tag and image use the preparation commit. After publication and package association are verified, a second commit advances only `VERSION`: `0.5.34` becomes `0.6.0`. The notes pointer still describes `0.5.34`. An immediate rerun at the bump with no new commits does not publish `0.6.0`. To change the major version, edit `VERSION`, commit, and push before releasing.
+
 It verifies the immutable image, pushes the annotated tag, promotes the digest without rebuilding, creates the notes-only release, and verifies publication and package association. See [publication and recovery](bash-publication.md) for guards and limits. No image deletion, retention, rollback, or reassignment runs automatically.
 
 Completed matching publications are verified without rebuilding or republishing; only a missing package link may be completed. Partial/ambiguous states stop under the [retry rules](bash-publication.md#retry-states).
+
+## Source commit recovery
+
+Both source pushes require the previously verified `main` tip and produce direct descendants. If a push reports failure, the script checks the exact remote tip. If the push was rejected, fix permissions or branch protection and rerun from clean, synchronized `main`. If the remote accepted a generated commit but local synchronization was interrupted, inspect `git fetch origin` and `git log HEAD..origin/main`, then fast-forward with `git merge --ff-only origin/main` after confirming the intended commit. Do not force-push. A prepared commit can be reused; a rejected version bump can be retried after publication is verified again. A failed or ambiguous publication leaves `VERSION` unchanged.
 
 ## Progress and verification
 

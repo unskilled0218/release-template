@@ -57,16 +57,13 @@ class BashInterfaceTests(unittest.TestCase):
           self.assertFalse(any(name.split(".")[0] == "release_template" or name == "tests.support"
                                for name in imports), str(path))
 
-  def test_root_version_drives_settings_readme_and_notes(self):
+  def test_root_version_and_last_notes_are_independent(self):
     config = helper_module().settings(ROOT)
     version = (ROOT / "VERSION").read_text().strip()
     self.assertEqual(config["version"], version)
     self.assertEqual(config["tag"], "v" + version)
-    self.assertEqual(config["notes"], "docs/releases/" + version + ".md")
-    self.assertTrue((ROOT / config["notes"]).read_text().startswith("# Release v" + version + "\n"))
-    readme = (ROOT / "README.md").read_text()
-    self.assertIn("Version " + version, readme)
-    self.assertIn("](docs/releases/" + version + ".md)", readme)
+    self.assertEqual(config["schema"], 2)
+    self.assertRegex(config["notes"], r"^docs/release/\d+\.\d+\.\d+\.md$")
 
 
 def helper_module():
@@ -95,7 +92,7 @@ class BashPublicationTests(unittest.TestCase):
     self.token.write_text("SENTINEL_PRIVATE_TOKEN\n")
     self.token.chmod(0o600)
     config = json.loads((self.root / "scripts/release.json").read_text())
-    config |= {"repository": "fixtures/application", "image": "git.l.an/fixtures/application-hello",
+    config |= {"schema": 1, "repository": "fixtures/application", "image": "git.l.an/fixtures/application-hello",
                "notes": "notes.md", "token_file": str(self.token)}
     (self.root / "scripts/release.json").write_text(json.dumps(config))
     self.state_path = self.base / "state.json"
@@ -864,6 +861,104 @@ class BashPublicationTests(unittest.TestCase):
       self.assert_no_writes()
       self.assertFalse(any(e.startswith("registry:rt-") for e in self.events()))
       self.assertEqual(self.git("ls-remote", "--tags", "origin", "refs/tags/v1.0.0").split()[0], oid)
+
+  def enable_automatic_release(self):
+    path = self.root / "scripts/release.json"
+    config = json.loads(path.read_text())
+    path.write_text(json.dumps(config | {"schema": 2}))
+    self.commit()
+
+  def test_automatic_release_uses_previous_published_commit_and_bumps_once(self):
+    previous = self.git("rev-parse", "HEAD")
+    self.git("tag", "v0.9.4")
+    self.git("push", "origin", "refs/tags/v0.9.4")
+    self.change(releases=[{"tag_name": "v0.9.4", "draft": False, "prerelease": False}], lose_source_response=True)
+    self.enable_automatic_release()
+    tip = self.git("rev-parse", "HEAD")
+    result = self.release()
+    self.assertEqual(result.returncode, 0, result.stderr)
+    record = self.state()["releases"][-1]
+    self.assertIn(tip, record["body"])
+    self.assertNotIn(previous, record["body"])
+    self.assertEqual(self.git("show", "HEAD^:VERSION"), "1.0.0")
+    self.assertEqual(self.git("show", "HEAD:VERSION"), "1.1.0")
+    self.assertEqual(self.git("rev-parse", "HEAD^"), record["target_commitish"])
+    config = json.loads((self.root / "scripts/release.json").read_text())
+    self.assertEqual(config["notes"], "docs/release/1.0.0.md")
+    self.assertEqual((self.root / config["notes"]).read_text(), record["body"])
+    self.assertEqual(self.git("ls-remote", "origin", "refs/heads/main").split()[0], self.git("rev-parse", "HEAD"))
+    retry = self.release()
+    self.assertEqual(retry.returncode, 0, retry.stderr)
+    self.assertIn("No new commits", retry.stdout)
+    self.change(releases=[])
+    missing = self.release()
+    self.assertNotEqual(missing.returncode, 0)
+    self.assertIn("Version bump does not match previous publication", missing.stderr)
+    self.assertEqual(self.events().count("source-push"), 2)
+    self.assertEqual(self.events().count("release-post"), 1)
+
+  def test_automatic_release_recovers_rejected_source_and_bump_pushes(self):
+    self.enable_automatic_release()
+    original = self.git("rev-parse", "HEAD")
+    self.change(reject_source=True)
+    self.assertNotEqual(self.release().returncode, 0)
+    self.assertEqual(self.git("rev-parse", "HEAD"), original)
+    self.assertEqual(self.git("status", "--porcelain"), "")
+    self.assertNotIn("build", self.events())
+    self.change(reject_source=False, reject_bump=True)
+    result = self.release()
+    self.assertNotEqual(result.returncode, 0)
+    self.assertIn("Publication verified but version update incomplete", result.stderr)
+    self.assertEqual(self.git("show", "HEAD:VERSION"), "1.0.0")
+    self.assertIn(original, (self.root / "docs/release/1.0.0.md").read_text())
+    self.change(reject_bump=False)
+    retry = self.release()
+    self.assertEqual(retry.returncode, 0, retry.stderr)
+    self.assertEqual(self.git("show", "HEAD:VERSION"), "1.1.0")
+    self.assertEqual(self.events().count("release-post"), 1)
+
+  def test_automatic_release_reuses_preparation_after_build_failure(self):
+    self.enable_automatic_release()
+    self.change(build_failure=True)
+    result = self.release()
+    self.assertNotEqual(result.returncode, 0)
+    self.assertEqual(self.git("show", "HEAD:VERSION"), "1.0.0")
+    self.assertEqual(self.events().count("source-push"), 1)
+    prepared = self.git("rev-parse", "HEAD")
+    self.change(build_failure=False)
+    retry = self.release()
+    self.assertEqual(retry.returncode, 0, retry.stderr)
+    self.assertEqual(self.state()["releases"][0]["target_commitish"], prepared)
+    self.assertEqual(self.git("rev-parse", "HEAD^"), prepared)
+    self.assertEqual(self.events().count("source-push"), 2)
+
+  def test_automatic_release_preserves_existing_notes_at_destination(self):
+    self.enable_automatic_release()
+    target = self.root / "docs/release/1.0.0.md"
+    target.parent.mkdir(parents=True)
+    target.write_text("Operator draft")
+    self.commit()
+    result = self.release()
+    self.assertNotEqual(result.returncode, 0)
+    self.assertIn("Generated notes path already exists", result.stderr)
+    self.assertEqual(target.read_text(), "Operator draft")
+    self.assertNotIn("source-push", self.events())
+    self.assert_no_writes()
+
+  def test_automatic_release_preserves_concurrent_main_update(self):
+    self.enable_automatic_release()
+    original = self.git("rev-parse", "HEAD")
+    competitor = self.git("commit-tree", "HEAD^{tree}", "-p", original, "-m", "Concurrent writer")
+    self.git("push", "origin", competitor + ":refs/heads/other")
+    hook = self.root / ".git/hooks/pre-push"
+    hook.write_text(f'#!/bin/sh\n/usr/bin/git --git-dir="{self.base}/remote.git" update-ref refs/heads/main {competitor} {original}\n')
+    hook.chmod(0o755)
+    result = self.release()
+    self.assertNotEqual(result.returncode, 0)
+    self.assertEqual(self.git("ls-remote", "origin", "refs/heads/main").split()[0], competitor)
+    self.assertEqual(self.git("rev-parse", "HEAD"), original)
+    self.assertEqual(self.git("status", "--porcelain"), "")
+    self.assertNotIn("build", self.events())
 
   def test_fresh_version_collision_does_not_overwrite_existing_image(self):
     foreign = self.predecessor()
